@@ -26,7 +26,7 @@ class JSETradeQuotes:
 
     
 
-    def fetch_page(self) -> str:
+    def _fetch_page(self) -> str:
         '''fetch the HTML content of the webpage'''
 
         try:
@@ -42,12 +42,15 @@ class JSETradeQuotes:
             self.logger.error(f"Error fetching webpage: {str(e)}")
             raise
 
-    def parse_html(self, html_content: str) -> Dict[str, pd.DataFrame]:
+    def parse_html(self):
         '''Parses the HTML content to extract stock data'''
 
         # intialize 
         ordinary_shares = []
         preference_shares = []
+
+        # scrape html content from webpage
+        html_content = self._fetch_page()
         
         try:
             soup = BeautifulSoup(html_content, 'html.parser')
@@ -67,7 +70,14 @@ class JSETradeQuotes:
 
             # combine both types of shares into one DataFrame
             all_shares = ordinary_shares + preference_shares
-            return pd.DataFrame(all_shares)
+            shares_df = pd.DataFrame(all_shares)
+            
+            # store dataframe as csv file
+            now = datetime.now().strftime("%Y-%m-%d_%H:%M:%S")
+            path_str = './tradequotes/'+now+'.csv'
+            shares_df.to_csv(path_str, index=False)
+            
+            return shares_df
 
         except Exception as e:
             self.logger.error(f"Error parsing HTML: {str(e)}")
@@ -89,12 +99,15 @@ class JSETradeQuotes:
                 if not symbol_cell:
                     continue
 
+                # separate today's asking price range
+                min_now, max_now = cells[8].text.strip().split(' -\n ')
                 row_data = {
-                    'SYMBOL': symbol_cell.text.strip(),
-                    'VOLUME': cells[7].text.strip(),
-                    "TODAY'S RANGE ($)": cells[8].text.strip(),
-                    'CLOSING ASK ($)': cells[6].text.strip(),
-                    'LAST TRADED PRICE ($)': cells[2].text.strip()
+                    'Symbol': str(symbol_cell.text.strip()),
+                    'Volume': float(cells[7].text.strip().replace(',', '')),
+                    "Today's Min (USD)": float(min_now.replace(',', '')),
+                    "Today's Max (USD)": float(max_now.replace(',', '')),
+                    'Closing Ask (USD)': cells[6].text.strip(),
+                    'Last Traded Price (USD)': cells[2].text.strip()
                 }
 
                 data.append(row_data)
@@ -104,50 +117,3 @@ class JSETradeQuotes:
             raise
 
         return data
-
-    def clean_data(self, df: pd.DataFrame) -> pd.DataFrame:
-        '''Clean data representation for readibility'''
-
-        # handle base case (empty dataframe)
-        if df.empty:
-            return df
-
-        # clean volume
-        df['VOLUME'] = pd.to_numeric(
-            df['VOLUME'].str.replace(',', ''),
-            errors='coerce'
-        )
-
-        # clean price columns
-        price_columns = ['CLOSING ASK ($)', 'LAST TRADED PRICE ($)']
-        for col in price_columns:
-            df[col] = pd.to_numeric(
-                df[col].str.replace(',', '').str.replace('$', ''),
-                errors='coerce'
-            )
-
-        return df
-
-    def display_stocks(self, df: pd.DataFrame):
-        '''Displays stock data for improved UX '''
-        
-        # sort by symbol
-        df = df.sort_values('SYMBOL')
-
-        # format volume with comma separators
-        df['VOLUME'] = df['VOLUME'].apply(
-            lambda x: f"{x:,.0f}" if pd.notnull(x) else "N/A")
-
-        # format price columns
-        price_columns = ['CLOSING ASK ($)', 'LAST TRADED PRICE ($)']
-        for col in price_columns:
-            df[col] = df[col].apply(
-                lambda x: f"${x:,.2f}" if pd.notnull(x) else "N/A")
-
-        print("\nJSE Stock Information - Generated:",
-              datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-        print("-" * 120)
-        print(tabulate(df, headers='keys', tablefmt='grid', showindex=False))
-        print(f"\nTotal Stocks Listed: {len(df)}")
-        print(
-            f"Total Volume: {df['VOLUME'].str.replace(',', '').astype(float).sum():,.0f}")
